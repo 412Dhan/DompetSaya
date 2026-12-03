@@ -107,6 +107,7 @@
     <div id="add-funds-modal" class="modal-overlay modal-hidden"></div>
     <div id="ai-analysis-modal" class="modal-overlay modal-hidden"></div>
     <div id="budget-modal" class="modal-overlay modal-hidden"></div>
+    <div id="close-week-modal" class="modal-overlay modal-hidden"></div>
 
     <script>
         if ('serviceWorker' in navigator) {
@@ -122,7 +123,13 @@
                 
                 getInitialState() {
                     return {
-                        settings: { pin: null, darkMode: false, startDay: 1, userName: "Sobat Hemat" },
+                        settings: {
+                            pin: null,
+                            darkMode: false,
+                            startDay: 1,
+                            userName: "Sobat Hemat",
+                            weekStartDate: this.getDefaultWeekStart()
+                        },
                         categories: [
                             { id: 'cat_inc_1', name: 'Uang Saku', icon: '💰', type: 'income', budget: 0 },
                             { id: 'cat_exp_1', name: 'Bensin', icon: '⛽', type: 'expense', budget: 200000 }, 
@@ -139,6 +146,10 @@
                 loadState() {
                     const savedState = localStorage.getItem('dompetProState_vFinal');
                     this.state = savedState ? JSON.parse(savedState) : this.getInitialState();
+                    if (!this.state.settings.weekStartDate) {
+                        this.state.settings.weekStartDate = this.getDefaultWeekStart();
+                        this.saveState();
+                    }
                     this.state.appLocked = !!this.state.settings.pin;
                 },
                 saveState() {
@@ -160,6 +171,7 @@
                         addFundsModal: document.getElementById('add-funds-modal'),
                         aiAnalysisModal: document.getElementById('ai-analysis-modal'),
                         budgetModal: document.getElementById('budget-modal'),
+                        closeWeekModal: document.getElementById('close-week-modal'),
                     };
                 },
 
@@ -167,6 +179,50 @@
                 generateId(prefix) { return `${prefix}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`; },
                 formatDate(dateStr, options = { day: 'numeric', month: 'short' }) { return new Date(dateStr + 'T00:00:00').toLocaleDateString('id-ID', options); },
                 getStartOfMonth() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), 1); },
+
+                /**
+                 * Computes Monday of the current week in local YYYY-MM-DD format as fallback start date.
+                 *
+                 * @returns {string} ISO date string (YYYY-MM-DD).
+                 */
+                getDefaultWeekStart() {
+                    const today = new Date();
+                    const dayOfWeek = today.getDay(); // 0 = Sunday, 1 = Monday
+                    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+                    today.setDate(today.getDate() + diffToMonday);
+                    return today.toLocaleDateString('en-CA');
+                },
+
+                /**
+                 * Returns a new local YYYY-MM-DD date string shifted by a given number of days.
+                 *
+                 * @param {string} baseDateStr - Base date in YYYY-MM-DD format.
+                 * @param {number} offsetDays - Number of days to add.
+                 * @returns {string} Shifted YYYY-MM-DD date string.
+                 */
+                addDaysToDate(baseDateStr, offsetDays) {
+                    const parsed = new Date(baseDateStr + 'T00:00:00');
+                    parsed.setDate(parsed.getDate() + offsetDays);
+                    return parsed.toLocaleDateString('en-CA');
+                },
+
+                /**
+                 * Calculates income, expenses, and remaining balance for the active weekly cycle.
+                 *
+                 * @returns {{weekStart: string, income: number, expense: number, balance: number}}
+                 */
+                getActiveWeekSummary() {
+                    const weekStart = this.state.settings.weekStartDate || this.getDefaultWeekStart();
+                    const weeklyTxns = this.state.transactions.filter(txn => txn.date >= weekStart);
+                    const income = weeklyTxns.filter(txn => txn.type === 'income').reduce((sum, txn) => sum + txn.amount, 0);
+                    const expense = weeklyTxns.filter(txn => txn.type === 'expense').reduce((sum, txn) => sum + txn.amount, 0);
+                    return {
+                        weekStart,
+                        income,
+                        expense,
+                        balance: income - expense
+                    };
+                },
 
                 getCurrentTime() {
                     const now = new Date();
@@ -220,11 +276,7 @@
 
                 renderBeranda() {
                     const page = document.getElementById('page-beranda');
-                    const startOfMonth = this.getStartOfMonth();
-                    const transactionsThisMonth = this.state.transactions.filter(t => new Date(t.date) >= startOfMonth);
-                    const incomeThisMonth = transactionsThisMonth.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0);
-                    const expenseThisMonth = transactionsThisMonth.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0);
-                    const balance = incomeThisMonth - expenseThisMonth;
+                    const weekSummary = this.getActiveWeekSummary();
                     
                     const recentTransactions = [...this.state.transactions].sort((txnA, txnB) => {
                         const dateTimeA = new Date(`${txnA.date}T${txnA.time || '00:00'}`);
@@ -233,21 +285,32 @@
                     });
 
                     page.innerHTML = `
-                        <div class="space-y-6">
-                             <div class="grid grid-cols-3 gap-2 text-center">
+                        <div class="space-y-5">
+                            <div class="bg-[var(--card)] p-3 rounded-lg border border-[var(--border)] flex items-center justify-between gap-2">
+                                <div>
+                                    <p class="text-[11px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold">Siklus Minggu Aktif</p>
+                                    <p class="text-sm font-bold">Mulai ${this.formatDate(weekSummary.weekStart, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                                </div>
+                                <button id="open-close-week-btn" type="button" class="px-3 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-90 flex items-center gap-1.5 shadow-sm">
+                                    <span>Tutup Minggu</span>
+                                </button>
+                            </div>
+
+                            <div class="grid grid-cols-3 gap-2 text-center">
                                 <div class="bg-[var(--card)] p-3 rounded-lg shadow-sm border border-[var(--border)]">
                                     <h3 class="text-xs font-medium text-[var(--muted-foreground)]">Pemasukan</h3>
-                                    <p class="text-lg font-bold text-emerald-500">${this.formatCurrency(incomeThisMonth)}</p>
+                                    <p class="text-base font-bold text-emerald-500">${this.formatCurrency(weekSummary.income)}</p>
                                 </div>
                                 <div class="bg-[var(--card)] p-3 rounded-lg shadow-sm border border-[var(--border)]">
                                     <h3 class="text-xs font-medium text-[var(--muted-foreground)]">Pengeluaran</h3>
-                                    <p class="text-lg font-bold text-rose-500">${this.formatCurrency(expenseThisMonth)}</p>
+                                    <p class="text-base font-bold text-rose-500">${this.formatCurrency(weekSummary.expense)}</p>
                                 </div>
                                 <div class="bg-[var(--card)] p-3 rounded-lg shadow-sm border border-[var(--border)]">
-                                    <h3 class="text-xs font-medium text-[var(--muted-foreground)]">Sisa Uang</h3>
-                                    <p class="text-lg font-bold ${balance >= 0 ? 'text-emerald-500' : 'text-rose-500'}">${this.formatCurrency(balance)}</p>
+                                    <h3 class="text-xs font-medium text-[var(--muted-foreground)]">Sisa Minggu</h3>
+                                    <p class="text-base font-bold ${weekSummary.balance >= 0 ? 'text-emerald-500' : 'text-rose-500'}">${this.formatCurrency(weekSummary.balance)}</p>
                                 </div>
                             </div>
+
                             <div>
                                 <h3 class="text-lg font-semibold mb-2">Semua Transaksi</h3>
                                 <div id="transaction-list-container" class="space-y-2">
@@ -257,7 +320,8 @@
                         </div>
                     `;
 
-                    // Bind Edit and Delete button events for each transaction row
+                    document.getElementById('open-close-week-btn').addEventListener('click', () => this.showCloseWeekModal());
+
                     page.querySelectorAll('.edit-txn-btn').forEach(btn => {
                         btn.addEventListener('click', (e) => {
                             const txnId = e.currentTarget.dataset.id;
@@ -271,6 +335,213 @@
                             this.deleteTransaction(txnId);
                         });
                     });
+                },
+
+                /**
+                 * Opens the Weekly Closeout modal to reconcile unrecorded expenses and route
+                 * the remaining net balance into either next week's rollover allowance or an existing savings goal.
+                 */
+                showCloseWeekModal() {
+                    const modal = this.elements.closeWeekModal;
+                    const weekSummary = this.getActiveWeekSummary();
+                    const todayLocal = new Date().toLocaleDateString('en-CA');
+                    const hasGoals = this.state.savingsGoals.length > 0;
+
+                    modal.innerHTML = `
+                        <div class="modal-container rounded-lg p-4 w-11/12 max-w-lg">
+                            <div class="flex justify-between items-center mb-3 p-2 border-b border-[var(--border)]">
+                                <div>
+                                    <h3 class="text-lg font-bold">Tutup Siklus Minggu</h3>
+                                    <p class="text-xs text-[var(--muted-foreground)]">Periode sejak ${this.formatDate(weekSummary.weekStart)}</p>
+                                </div>
+                                <button id="close-week-modal-x" class="p-2 rounded-full hover:bg-[var(--muted)]">&times;</button>
+                            </div>
+
+                            <form id="close-week-form" class="flex-grow overflow-y-auto p-2 space-y-4">
+                                <div class="bg-[var(--muted)] p-3 rounded-lg space-y-1.5 text-sm">
+                                    <div class="flex justify-between">
+                                        <span class="text-[var(--muted-foreground)]">Sisa Tercatat di Aplikasi:</span>
+                                        <span class="font-bold ${weekSummary.balance >= 0 ? 'text-emerald-500' : 'text-rose-500'}">${this.formatCurrency(weekSummary.balance)}</span>
+                                    </div>
+                                    <div class="flex justify-between border-t border-[var(--border)] pt-1.5">
+                                        <span class="font-medium">Sisa Bersih yang Disalurkan:</span>
+                                        <span id="cw-net-remaining" class="font-bold text-[var(--primary)]">${this.formatCurrency(Math.max(0, weekSummary.balance))}</span>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label for="cw-unrecorded-expense" class="text-sm font-medium text-[var(--muted-foreground)]">Pengeluaran Belum Dihitung (Rp)</label>
+                                    <input type="number" id="cw-unrecorded-expense" min="0" value="0" placeholder="0" class="w-full mt-1 p-2 rounded-md bg-[var(--muted)] border border-[var(--border)]">
+                                    <p class="text-[11px] text-[var(--muted-foreground)] mt-1">Jika ada uang terpakai yang lupa dicatat, masukkan nominalnya agar otomatis dicatat ke pengeluaran.</p>
+                                </div>
+
+                                <div id="cw-unrecorded-note-wrapper" class="hidden">
+                                    <label for="cw-unrecorded-note" class="text-sm font-medium text-[var(--muted-foreground)]">Keterangan Pengeluaran Belum Dihitung</label>
+                                    <input type="text" id="cw-unrecorded-note" value="Pengeluaran belum terhitung (Tutup Minggu)" class="w-full mt-1 p-2 rounded-md bg-[var(--muted)] border border-[var(--border)]">
+                                </div>
+
+                                <div id="cw-allocation-section" class="space-y-3">
+                                    <label class="text-sm font-medium text-[var(--muted-foreground)] block">Salurkan Sisa Bersih Ke:</label>
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <label class="cursor-pointer border border-[var(--border)] rounded-lg p-2.5 flex items-start gap-2 has-[:checked]:border-[var(--primary)] has-[:checked]:bg-[var(--primary)]/10">
+                                            <input type="radio" name="cw-destination" value="rollover" class="mt-1" checked>
+                                            <div>
+                                                <p class="text-xs font-bold">Uang Tambahan Minggu Baru</p>
+                                                <p class="text-[11px] text-[var(--muted-foreground)]">Menambah jatah awal minggu berikutnya</p>
+                                            </div>
+                                        </label>
+                                        <label class="cursor-pointer border border-[var(--border)] rounded-lg p-2.5 flex items-start gap-2 has-[:checked]:border-[var(--primary)] has-[:checked]:bg-[var(--primary)]/10 ${!hasGoals ? 'opacity-60' : ''}">
+                                            <input type="radio" name="cw-destination" value="goal" class="mt-1" ${!hasGoals ? 'disabled' : ''}>
+                                            <div>
+                                                <p class="text-xs font-bold">Tabungan (Tujuan)</p>
+                                                <p class="text-[11px] text-[var(--muted-foreground)]">${hasGoals ? 'Masukkan ke target tabungan' : 'Buat tujuan dulu di tab Tujuan'}</p>
+                                            </div>
+                                        </label>
+                                    </div>
+
+                                    <div id="cw-goal-select-wrapper" class="hidden">
+                                        <label for="cw-target-goal" class="text-sm font-medium text-[var(--muted-foreground)]">Pilih Tujuan Tabungan</label>
+                                        <select id="cw-target-goal" class="w-full mt-1 p-2 rounded-md bg-[var(--muted)] border border-[var(--border)]">
+                                            ${this.state.savingsGoals.map(goal => `<option value="${goal.id}">${goal.name} (Terkumpul: ${this.formatCurrency(goal.currentAmount)} / ${this.formatCurrency(goal.targetAmount)})</option>`).join('')}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label for="cw-next-week-start" class="text-sm font-medium text-[var(--muted-foreground)]">Tanggal Mulai Minggu Baru</label>
+                                    <input type="date" id="cw-next-week-start" value="${this.addDaysToDate(todayLocal, 1)}" class="w-full mt-1 p-2 rounded-md bg-[var(--muted)] border border-[var(--border)]" required>
+                                </div>
+
+                                <div class="pt-2">
+                                    <button type="submit" class="w-full px-4 py-2.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">Konfirmasi & Tutup Minggu</button>
+                                </div>
+                            </form>
+                        </div>
+                    `;
+
+                    const unrecordedInput = modal.querySelector('#cw-unrecorded-expense');
+                    const noteWrapper = modal.querySelector('#cw-unrecorded-note-wrapper');
+                    const netRemainingEl = modal.querySelector('#cw-net-remaining');
+                    const allocationSection = modal.querySelector('#cw-allocation-section');
+                    const goalSelectWrapper = modal.querySelector('#cw-goal-select-wrapper');
+                    const destinationRadios = modal.querySelectorAll('input[name="cw-destination"]');
+
+                    const recalculateNet = () => {
+                        const unrecorded = Math.max(0, parseInt(unrecordedInput.value, 10) || 0);
+                        noteWrapper.classList.toggle('hidden', unrecorded <= 0);
+                        const netBalance = Math.max(0, weekSummary.balance - unrecorded);
+                        netRemainingEl.textContent = this.formatCurrency(netBalance);
+                        allocationSection.classList.toggle('hidden', netBalance <= 0);
+                    };
+
+                    destinationRadios.forEach(radio => {
+                        radio.addEventListener('change', () => {
+                            const isGoal = modal.querySelector('input[name="cw-destination"]:checked')?.value === 'goal';
+                            goalSelectWrapper.classList.toggle('hidden', !isGoal);
+                        });
+                    });
+
+                    unrecordedInput.addEventListener('input', recalculateNet);
+                    recalculateNet();
+
+                    modal.querySelector('#close-week-modal-x').onclick = () => this.hideModal(modal);
+                    modal.querySelector('#close-week-form').onsubmit = (e) => {
+                        e.preventDefault();
+                        this.handleCloseWeekSubmit(weekSummary);
+                    };
+
+                    this.showModal(modal);
+                },
+
+                /**
+                 * Executes weekly closeout accounting: logs any unrecorded expense into the closing week,
+                 * transfers remaining net funds to either next week's allowance or a chosen savings goal,
+                 * and advances settings.weekStartDate.
+                 *
+                 * @param {{weekStart: string, income: number, expense: number, balance: number}} weekSummary
+                 */
+                handleCloseWeekSubmit(weekSummary) {
+                    const modal = this.elements.closeWeekModal;
+                    const unrecordedAmount = Math.max(0, parseInt(modal.querySelector('#cw-unrecorded-expense').value, 10) || 0);
+                    const unrecordedNote = modal.querySelector('#cw-unrecorded-note').value.trim() || 'Pengeluaran belum terhitung (Tutup Minggu)';
+                    const destination = modal.querySelector('input[name="cw-destination"]:checked')?.value || 'rollover';
+                    const nextWeekStart = modal.querySelector('#cw-next-week-start').value;
+
+                    if (!nextWeekStart) return;
+
+                    const closingDate = new Date().toLocaleDateString('en-CA');
+                    const closingTime = this.getCurrentTime();
+                    const defaultExpenseCat = this.state.categories.find(c => c.id === 'cat_exp_4')
+                        || this.state.categories.find(c => c.type === 'expense');
+                    const defaultIncomeCat = this.state.categories.find(c => c.id === 'cat_inc_1')
+                        || this.state.categories.find(c => c.type === 'income');
+
+                    // 1. Record any previously uncounted expense into the closing week's history
+                    if (unrecordedAmount > 0 && defaultExpenseCat) {
+                        this.state.transactions.push({
+                            id: this.generateId('txn'),
+                            type: 'expense',
+                            amount: unrecordedAmount,
+                            categoryId: defaultExpenseCat.id,
+                            date: closingDate,
+                            time: closingTime,
+                            description: unrecordedNote
+                        });
+                    }
+
+                    const netRemaining = Math.max(0, weekSummary.balance - unrecordedAmount);
+
+                    // 2. Route net remaining balance to chosen destination
+                    if (netRemaining > 0) {
+                        if (destination === 'goal') {
+                            const goalId = modal.querySelector('#cw-target-goal')?.value;
+                            const targetGoal = this.state.savingsGoals.find(g => g.id === goalId);
+                            if (targetGoal) {
+                                targetGoal.currentAmount += netRemaining;
+                                if (defaultExpenseCat) {
+                                    this.state.transactions.push({
+                                        id: this.generateId('txn'),
+                                        type: 'expense',
+                                        amount: netRemaining,
+                                        categoryId: defaultExpenseCat.id,
+                                        date: closingDate,
+                                        time: closingTime,
+                                        description: `Tutup Minggu → Tabungan: ${targetGoal.name}`
+                                    });
+                                }
+                            }
+                        } else if (destination === 'rollover') {
+                            // Close out the old week's surplus and credit it as starting extra allowance in the new week
+                            if (defaultExpenseCat) {
+                                this.state.transactions.push({
+                                    id: this.generateId('txn'),
+                                    type: 'expense',
+                                    amount: netRemaining,
+                                    categoryId: defaultExpenseCat.id,
+                                    date: closingDate,
+                                    time: closingTime,
+                                    description: 'Tutup Minggu → Dipindah ke Minggu Baru'
+                                });
+                            }
+                            if (defaultIncomeCat) {
+                                this.state.transactions.push({
+                                    id: this.generateId('txn'),
+                                    type: 'income',
+                                    amount: netRemaining,
+                                    categoryId: defaultIncomeCat.id,
+                                    date: nextWeekStart,
+                                    time: '00:01',
+                                    description: 'Uang Tambahan (Sisa Minggu Lalu)'
+                                });
+                            }
+                        }
+                    }
+
+                    // 3. Advance active weekly cycle boundary
+                    this.state.settings.weekStartDate = nextWeekStart;
+                    this.saveState();
+                    this.hideModal(modal);
+                    this.navigateTo('beranda');
                 },
 
                 renderTransactionItem(transaction) {
@@ -300,11 +571,6 @@
                     `;
                 },
 
-                /**
-                 * Removes a transaction record after confirmation and refreshes the current view.
-                 *
-                 * @param {string} transactionId - Target transaction ID to delete.
-                 */
                 deleteTransaction(transactionId) {
                     const targetTxn = this.state.transactions.find(txn => txn.id === transactionId);
                     if (!targetTxn) return;
@@ -449,12 +715,6 @@
                 showModal(modalEl) { modalEl.classList.remove('modal-hidden'); },
                 hideModal(modalEl) { modalEl.classList.add('modal-hidden'); },
 
-                /**
-                 * Opens the transaction modal in either Create mode (transactionId = null)
-                 * or Edit mode (pre-populated with existing transaction data).
-                 *
-                 * @param {string|null} transactionId - Optional ID of the transaction to edit.
-                 */
                 showTransactionModal(transactionId = null) {
                     const modal = this.elements.transactionModal;
                     const existingTxn = transactionId
@@ -557,11 +817,6 @@
                     ).join('');
                 },
 
-                /**
-                 * Creates a new transaction or updates an existing record when transaction-id is present.
-                 *
-                 * @param {SubmitEvent} submitEvent - Form submission event.
-                 */
                 handleTransactionSubmit(submitEvent) {
                     submitEvent.preventDefault();
                     const form = submitEvent.target;
@@ -765,6 +1020,11 @@
                                     </button>
                                 </div>
                                 <div>
+                                    <h4 class="font-medium mb-2">Siklus Mingguan</h4>
+                                    <p class="text-xs text-[var(--muted-foreground)] mb-2">Tanggal mulai siklus aktif saat ini: <strong>${this.formatDate(this.state.settings.weekStartDate, { day: 'numeric', month: 'short', year: 'numeric' })}</strong></p>
+                                    <button id="settings-close-week-btn" class="w-full text-left p-2 rounded-md bg-[var(--muted)] hover:opacity-80 text-sm font-medium">Tutup Minggu & Atur Sisa Uang</button>
+                                </div>
+                                <div>
                                     <h4 class="font-medium mb-2">Keamanan</h4>
                                     <button id="setup-pin-btn" class="w-full text-left p-2 rounded-md hover:bg-[var(--muted)]">${this.state.settings.pin ? 'Ubah PIN' : 'Atur PIN Keamanan'}</button>
                                     ${this.state.settings.pin ? '<button id="remove-pin-btn" class="w-full text-left p-2 rounded-md text-[var(--destructive)] hover:bg-red-500/10">Hapus PIN</button>' : ''}
@@ -775,6 +1035,10 @@
                     this.showModal(modal);
                     modal.querySelector('#close-settings-modal-btn').onclick = () => this.hideModal(modal);
                     modal.querySelector('#darkModeToggle').onclick = () => this.toggleDarkMode();
+                    modal.querySelector('#settings-close-week-btn').onclick = () => {
+                        this.hideModal(modal);
+                        this.showCloseWeekModal();
+                    };
                     modal.querySelector('#setup-pin-btn').onclick = () => this.showPinSetupModal();
                     modal.querySelector('#remove-pin-btn')?.addEventListener('click', () => this.removePin());
                 },
