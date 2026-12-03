@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dompet-pro-cache-v4';
+const CACHE_NAME = 'dompet-pro-cache-v5';
 
 // Use relative paths so caching works accurately under GitHub Pages subpaths (/DompetSaya/)
 const urlsToCache = [
